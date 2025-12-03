@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="theme-color" content="#1f2937">
+    <title>🚗 Calculadora Uber PRO</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        * { -webkit-tap-highlight-color: transparent; }
+        body { overscroll-behavior: none; }
+        @keyframes pulse-slow { 0%, 100% { opacity: 1; } 50% { opacity: 0.8; } }
+        .animate-pulse-slow { animation: pulse-slow 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+    </style>
+</head>
+<body class="bg-gradient-to-br from-gray-900 via-gray-800 to-black text-white min-h-screen">
+    <div id="app"></div>
+
+    <script>
+        // State Management
+        let state = {
+            activeTab: 'calculator',
+            quickInput: '',
+            value: '',
+            pickupTime: '',
+            dropoffTime: '',
+            distance: '',
+            result: null,
+            history: [],
+            darkMode: true,
+            soundEnabled: true,
+            inputMode: 'quick'
+        };
+
+        // Load from localStorage
+        function loadState() {
+            const saved = localStorage.getItem('uberHistory');
+            if (saved) state.history = JSON.parse(saved);
+            
+            const savedTheme = localStorage.getItem('darkMode');
+            if (savedTheme !== null) state.darkMode = savedTheme === 'true';
+            
+            const savedSound = localStorage.getItem('soundEnabled');
+            if (savedSound !== null) state.soundEnabled = savedSound === 'true';
+        }
+
+        // Sound & Vibration
+        function playSound(frequency, duration) {
+            if (!state.soundEnabled) return;
+            try {
+                const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                const oscillator = audioContext.createOscillator();
+                const gainNode = audioContext.createGain();
+                
+                oscillator.connect(gainNode);
+                gainNode.connect(audioContext.destination);
+                oscillator.frequency.value = frequency;
+                oscillator.type = 'sine';
+                
+                gainNode.gain.setValueAtTime(0.3, audioContext.currentTime);
+                gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + duration);
+                
+                oscillator.start(audioContext.currentTime);
+                oscillator.stop(audioContext.currentTime + duration);
+            } catch (e) {}
+        }
+
+        function vibrate(pattern) {
+            if ('vibrate' in navigator) navigator.vibrate(pattern);
+        }
+
+        function speak(text) {
+            if (!state.soundEnabled || !('speechSynthesis' in window)) return;
+            try {
+                window.speechSynthesis.cancel();
+                const utterance = new SpeechSynthesisUtterance(text);
+                utterance.lang = 'pt-BR';
+                utterance.rate = 1.1;
+                window.speechSynthesis.speak(utterance);
+            } catch (e) {}
+        }
+
+        // Calculations
+        function parseQuickInput(input) {
+            const cleaned = input.replace(/\s+/g, ' ').trim();
+            const numbers = cleaned.match(/[\d.]+/g);
+            
+            if (numbers && numbers.length >= 3) {
+                state.value = numbers[0];
+                state.pickupTime = numbers[1];
+                state.dropoffTime = numbers[2];
+                if (numbers[3]) state.distance = numbers[3];
+                return true;
+            }
+            return false;
+        }
+
+        function calculate() {
+            const val = parseFloat(state.value);
+            const pickup = parseFloat(state.pickupTime);
+            const dropoff = parseFloat(state.dropoffTime);
+            const dist = parseFloat(state.distance);
+
+            if (!val || !pickup || !dropoff) {
+                playSound(400, 0.2);
+                vibrate(200);
+                alert('Preencha valor e tempos!');
+                return;
+            }
+
+            const totalTime = pickup + dropoff;
+            const perHour = (val / totalTime) * 60;
+            const perKm = dist ? val / dist : 0;
+
+            let status, color, recommendation, soundFreq, vibratePattern, spokenText;
+
+            if (perHour >= 70) {
+                status = '🟢 EXCELENTE';
+                color = 'bg-green-500';
+                recommendation = 'ACEITAR IMEDIATAMENTE!';
+                soundFreq = 1200;
+                vibratePattern = [100, 50, 100];
+                spokenText = `Excelente! ${perHour.toFixed(0)} reais por hora. Aceitar imediatamente!`;
+            } else if (perHour >= 50) {
+                status = '🟡 BOM';
+                color = 'bg-yellow-500';
+                recommendation = 'ACEITAR';
+                soundFreq = 900;
+                vibratePattern = [100];
+                spokenText = `Bom! ${perHour.toFixed(0)} reais por hora. Aceitar.`;
+            } else if (perHour >= 40) {
+                status = '🟠 ACEITÁVEL';
+                color = 'bg-orange-500';
+                recommendation = 'AVALIAR CONTEXTO';
+                soundFreq = 600;
+                vibratePattern = [50, 50, 50];
+                spokenText = `Aceitável. ${perHour.toFixed(0)} reais por hora. Avaliar contexto.`;
+            } else {
+                status = '🔴 RUIM';
+                color = 'bg-red-500';
+                recommendation = 'RECUSAR';
+                soundFreq = 300;
+                vibratePattern = [200, 100, 200];
+                spokenText = `Ruim! Apenas ${perHour.toFixed(0)} reais por hora. Recusar.`;
+            }
+
+            playSound(soundFreq, 0.3);
+            vibrate(vibratePattern);
+            speak(spokenText);
+
+            state.result = {
+                value: val,
+                totalTime,
+                distance: dist,
+                perHour: perHour.toFixed(2),
+                perKm: perKm.toFixed(2),
+                status,
+                color,
+                recommendation
+            };
+
+            // Save to history
+            const newHistory = [{ ...state.result, date: new Date().toISOString() }, ...state.history].slice(0, 20);
+            state.history = newHistory;
+            localStorage.setItem('uberHistory', JSON.stringify(newHistory));
+
+            render();
+        }
+
+        function quickCalculate() {
+            parseQuickInput(state.quickInput);
+            const val = parseFloat(state.value);
+            const pickup = parseFloat(state.pickupTime);
+            const dropoff = parseFloat(state.dropoffTime);
+            
+            if (val && pickup && dropoff) {
+                calculate();
+            } else {
+                alert('Digite 3 números separados por espaço\nEx: 25 5 15\n(valor, tempo até cliente, tempo da corrida)');
+                playSound(400, 0.2);
+                vibrate(200);
+            }
+        }
+
+        // Render
+        function render() {
+            const app = document.getElementById('app');
+            
+            app.innerHTML = `
+                <!-- Header -->
+                <div class="bg-black/50 backdrop-blur-lg border-b border-gray-700 sticky top-0 z-10">
+                    <div class="max-w-4xl mx-auto px-4 py-4">
+                        <div class="flex justify-between items-center">
+                            <div>
+                                <h1 class="text-2xl font-bold bg-gradient-to-r from-green-400 to-blue-500 bg-clip-text text-transparent">
+                                    🚗 Calculadora Uber PRO
+                                </h1>
+                                <p class="text-sm mt-1 text-gray-400">Aceitar ou Recusar?</p>
+                            </div>
+                            <div class="flex gap-2">
+                                <button onclick="toggleSound()" class="p-2 rounded-lg bg-gray-700 hover:bg-gray-600 transition-all">
+                                    ${state.soundEnabled ? '🔊' : '🔇'}
+                                </button>
+                                <button onclick="toggleDarkMode()" class="p-2 rounded-lg bg-gray-700 hover:bg-gray-600 transition-all">
+                                    ${state.darkMode ? '☀️' : '🌙'}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Tabs -->
+                <div class="max-w-4xl mx-auto px-4 mt-4">
+                    <div class="flex gap-2 bg-gray-800/50 p-1 rounded-lg border border-gray-700">
+                        <button onclick="setTab('calculator')" class="flex-1 py-3 px-4 rounded-lg ${state.activeTab === 'calculator' ? 'bg-blue-600 text-white' : 'text-gray-400'} transition-all">
+                            🧮 Calcular
+                        </button>
+                        <button onclick="setTab('table')" class="flex-1 py-3 px-4 rounded-lg ${state.activeTab === 'table' ? 'bg-blue-600 text-white' : 'text-gray-400'} transition-all">
+                            📊 Tabela
+                        </button>
+                        <button onclick="setTab('history')" class="flex-1 py-3 px-4 rounded-lg ${state.activeTab === 'history' ? 'bg-blue-600 text-white' : 'text-gray-400'} transition-all">
+                            📜 Histórico
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Content -->
+                <div class="max-w-4xl mx-auto px-4 py-6">
+                    ${state.activeTab === 'calculator' ? renderCalculator() : ''}
+                    ${state.activeTab === 'table' ? renderTable() : ''}
+                    ${state.activeTab === 'history' ? renderHistory() : ''}
+                </div>
+
+                <!-- Footer -->
+                <div class="max-w-4xl mx-auto px-4 py-8 text-center text-sm text-gray-500">
+                    <p>💡 Adicione à tela inicial para acesso rápido!</p>
+                    <p class="mt-2">⚡ Digite 3 números e aperte Enter!</p>
+                </div>
+            `;
+        }
+
+        function renderCalculator() {
+            return `
+                <!-- Mode Toggle -->
+                <div class="bg-gray-800/50 rounded-lg p-2 border border-gray-700 flex gap-2 mb-6">
+                    <button onclick="setInputMode('quick')" class="flex-1 py-2 px-4 rounded-md ${state.inputMode === 'quick' ? 'bg-gradient-to-r from-purple-600 to-pink-600 text-white font-bold' : 'text-gray-400'} transition-all">
+                        ⚡ Entrada Rápida
+                    </button>
+                    <button onclick="setInputMode('detailed')" class="flex-1 py-2 px-4 rounded-md ${state.inputMode === 'detailed' ? 'bg-gradient-to-r from-blue-600 to-cyan-600 text-white font-bold' : 'text-gray-400'} transition-all">
+                        📝 Detalhada
+                    </button>
+                </div>
+
+                ${state.inputMode === 'quick' ? renderQuickInput() : renderDetailedInput()}
+                ${state.result ? renderResult() : ''}
+                ${renderInfo()}
+            `;
+        }
+
+        function renderQuickInput() {
+            return `
+                <div class="bg-gray-800/50 rounded-2xl p-6 border border-gray-700 mb-6">
+                    <h2 class="text-xl font-bold mb-4">⚡ Entrada Ultra-Rápida</h2>
+                    
+                    <input 
+                        type="text" 
+                        id="quickInput"
+                        value="${state.quickInput}"
+                        placeholder="Ex: 25 5 15"
+                        class="w-full bg-gray-700/50 border border-gray-600 rounded-lg px-4 py-4 text-xl text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-purple-500 font-mono mb-4"
+                        onkeypress="if(event.key==='Enter') quickCalculate()"
+                    />
+                    
+                    <p class="text-xs text-gray-400 mb-4">💡 Digite: valor tempo1 tempo2 (separados por espaço)</p>
+
+                    <!-- Teclado -->
+                    <div class="grid grid-cols-4 gap-2 mb-4">
+                        ${['7','8','9','⌫','4','5','6','.','1','2','3',' '].map(btn => 
+                            `<button onclick="addToQuickInput('${btn}')" class="py-4 text-xl font-bold rounded-lg ${
+                                btn === '⌫' ? 'bg-red-600 hover:bg-red-700' :
+                                btn === ' ' ? 'bg-blue-600 hover:bg-blue-700' :
+                                'bg-gray-700 hover:bg-gray-600'
+                            } text-white transition-all active:scale-95">
+                                ${btn === ' ' ? 'Espaço' : btn}
+                            </button>`
+                        ).join('')}
+                        <button onclick="addToQuickInput('0')" class="col-span-2 py-4 text-xl font-bold rounded-lg bg-gray-700 hover:bg-gray-600 text-white transition-all active:scale-95">0</button>
+                        <button onclick="clearAll()" class="col-span-2 py-4 text-lg font-bold rounded-lg bg-orange-600 hover:bg-orange-700 text-white transition-all active:scale-95">Limpar</button>
+                    </div>
+
+                    <button onclick="quickCalculate()" class="w-full bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-700 hover:to-pink-700 text-white font-bold py-5 px-6 rounded-lg transition-all transform hover:scale-105 shadow-lg text-xl">
+                        Calcular Agora →
+                    </button>
+                </div>
+            `;
+        }
+
+        function renderDetailedInput() {
+            return `
+                <div class="bg-gray-800/50 rounded-2xl p-6 border border-gray-700 mb-6">
+                    <h2 class="text-xl font-bold mb-4">📝 Entrada Detalhada</h2>
+                    
+                    <div class="space-y-4">
+                        <div>
+                            <label class="block text-sm font-medium mb-2 text-gray-300">💰 Valor (R$)</label>
+                            <input type="number" id="value" value="${state.value}" placeholder="25.50" 
+                                class="w-full bg-gray-700/50 border border-gray-600 rounded-lg px-4 py-3 text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        </div>
+                        <div class="grid grid-cols-2 gap-4">
+                            <div>
+                                <label class="block text-sm font-medium mb-2 text-gray-300">🚖 Até cliente (min)</label>
+                                <input type="number" id="pickupTime" value="${state.pickupTime}" placeholder="5"
+                                    class="w-full bg-gray-700/50 border border-gray-600 rounded-lg px-4 py-3 text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium mb-2 text-gray-300">📍 Corrida (min)</label>
+                                <input type="number" id="dropoffTime" value="${state.dropoffTime}" placeholder="15"
+                                    class="w-full bg-gray-700/50 border border-gray-600 rounded-lg px-4 py-3 text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                            </div>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium mb-2 text-gray-300">🛣️ Distância (km) - Opcional</label>
+                            <input type="number" id="distance" value="${state.distance}" placeholder="8.5"
+                                class="w-full bg-gray-700/50 border border-gray-600 rounded-lg px-4 py-3 text-white placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        </div>
+                        <button onclick="calculateDetailed()" class="w-full bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 text-white font-bold py-4 px-6 rounded-lg transition-all transform hover:scale-105 shadow-lg">
+                            Calcular
+                        </button>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderResult() {
+            return `
+                <div class="${state.result.color} rounded-2xl p-6 shadow-2xl mb-6 animate-pulse-slow">
+                    <div class="text-center mb-4">
+                        <h3 class="text-4xl font-bold text-white mb-2">${state.result.status}</h3>
+                        <p class="text-2xl text-white/90 font-semibold">${state.result.recommendation}</p>
+                    </div>
+                    <div class="bg-black/30 rounded-xl p-5 space-y-4">
+                        <div class="flex justify-between items-center">
+                            <span class="text-white/80 text-lg">💵 Valor:</span>
+                            <span class="text-3xl font-bold text-white">R$ ${state.result.value.toFixed(2)}</span>
+                        </div>
+                        <div class="flex justify-between items-center">
+                            <span class="text-white/80 text-lg">⏱️ Tempo:</span>
+                            <span class="text-2xl font-bold text-white">${state.result.totalTime} min</span>
+                        </div>
+                        <div class="border-t border-white/20 pt-4">
+                            <div class="flex justify-between items-center mb-3">
+                                <span class="text-white/80 text-lg">📊 Ganho/Hora:</span>
+                                <span class="text-4xl font-bold text-white">R$ ${state.result.perHour}</span>
+                            </div>
+                            ${state.result.distance > 0 ? `
+                                <div class="flex justify-between items-center">
+                                    <span class="text-white/80 text-lg">📏 Ganho/Km:</span>
+                                    <span class="text-3xl font-bold text-white">R$ ${state.result.perKm}</span>
+                                </div>
+                            ` : ''}
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderInfo() {
+            return `
+                <div class="bg-gray-800/50 border border-gray-700 rounded-xl p-4">
+                    <div class="text-sm text-gray-300 space-y-1">
+                        <p>🟢 <strong>R$ 70+/h:</strong> Excelente - Aceitar!</p>
+                        <p>🟡 <strong>R$ 50-70/h:</strong> Bom - Aceitar</p>
+                        <p>🟠 <strong>R$ 40-50/h:</strong> Aceitável - Avaliar</p>
+                        <p>🔴 <strong>Abaixo R$ 40/h:</strong> Ruim - Recusar</p>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderTable() {
+            const table = [
+                { time: 5, r40: 3.35, r50: 4.20, r60: 5.00, r70: 5.85, r80: 6.70 },
+                { time: 10, r40: 6.70, r50: 8.35, r60: 10.00, r70: 11.70, r80: 13.40 },
+                { time: 15, r40: 10.00, r50: 12.50, r60: 15.00, r70: 17.50, r80: 20.00 },
+                { time: 20, r40: 13.40, r50: 16.70, r60: 20.00, r70: 23.35, r80: 26.70 },
+                { time: 25, r40: 16.70, r50: 20.85, r60: 25.00, r70: 29.15, r80: 33.40 },
+                { time: 30, r40: 20.00, r50: 25.00, r60: 30.00, r70: 35.00, r80: 40.00 },
+            ];
+
+            return `
+                <div class="bg-gray-800/50 rounded-2xl p-6 border border-gray-700">
+                    <h2 class="text-xl font-bold mb-4">📊 Tabela de Referência</h2>
+                    <p class="text-sm text-gray-400 mb-4">Valores mínimos por tempo total</p>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-sm">
+                            <thead>
+                                <tr class="border-b border-gray-700">
+                                    <th class="text-left py-3 px-2">Tempo</th>
+                                    <th class="text-right py-3 px-2 text-red-400">R$40/h</th>
+                                    <th class="text-right py-3 px-2 text-orange-400">R$50/h</th>
+                                    <th class="text-right py-3 px-2 text-yellow-400">R$60/h</th>
+                                    <th class="text-right py-3 px-2 text-green-400">R$70/h</th>
+                                    <th class="text-right py-3 px-2 text-blue-400">R$80/h</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${table.map(row => `
+                                    <tr class="border-b border-gray-700/50 hover:bg-gray-700/30">
+                                        <td class="py-3 px-2 font-medium">${row.time} min</td>
+                                        <td class="text-right py-3 px-2">R$ ${row.r40.toFixed(2)}</td>
+                                        <td class="text-right py-3 px-2">R$ ${row.r50.toFixed(2)}</td>
+                                        <td class="text-right py-3 px-2">R$ ${row.r60.toFixed(2)}</td>
+                                        <td class="text-right py-3 px-2">R$ ${row.r70.toFixed(2)}</td>
+                                        <td class="text-right py-3 px-2">R$ ${row.r80.toFixed(2)}</td>
+                                    </tr>
+                                `).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderHistory() {
+            return `
+                <div class="bg-gray-800/50 rounded-2xl p-6 border border-gray-700">
+                    <div class="flex justify-between items-center mb-4">
+                        <h2 class="text-xl font-bold">📜 Histórico</h2>
+                        ${state.history.length > 0 ? '<button onclick="clearHistory()" class="text-red-400 text-sm">🗑️ Limpar</button>' : ''}
+                    </div>
+                    ${state.history.length === 0 ? `
+                        <div class="text-center py-12 text-gray-400">
+                            <p>Nenhum cálculo ainda</p>
+                        </div>
+                    ` : `
+                        <div class="space-y-3 max-h-[600px] overflow-y-auto">
+                            ${state.history.map(item => `
+                                <div class="${item.color} rounded-lg p-4">
+                                    <div class="flex justify-between items-start mb-2">
+                                        <div>
+                                            <span class="font-bold text-white">${item.status}</span>
+                                            <p class="text-xs text-white/70 mt-1">${new Date(item.date).toLocaleString('pt-BR')}</p>
+                                        </div>
+                                        <span class="text-xl font-bold text-white">R$ ${item.value.toFixed(2)}</span>
+                                    </div>
+                                    <div class="grid grid-cols-3 gap-2 text-sm text-white/90">
+                                        <div><span class="text-white/70">Tempo:</span><p class="font-semibold">${item.totalTime}min</p></div>
+                                        <div><span class="text-white/70">R$/hora:</span><p class="font-semibold">R$${item.perHour}</p></div>
+                                        ${item.distance > 0 ? `<div><span class="text-white/70">R$/km:</span><p class="font-semibold">R$${item.perKm}</p></div>` : ''}
+                                    </div>
+                                </div>
+                            `).join('')}
+                        </div>
+                    `}
+                </div>
+            `;
+        }
+
+        // Event Handlers
+        window.setTab = (tab) => { state.activeTab = tab; render(); };
+        window.setInputMode = (mode) => { state.inputMode = mode; render(); };
+        window.toggleSound = () => { state.soundEnabled = !state.soundEnabled; localStorage.setItem('soundEnabled', state.soundEnabled); render(); };
+        window.toggleDarkMode = () => { state.darkMode = !state.darkMode; localStorage.setItem('darkMode', state.darkMode); render(); };
+        
+        window.addToQuickInput = (char) => {
+            if (char === '⌫') {
+                state.quickInput = state.quickInput.slice(0, -1);
+            } else {
+                state.quickInput += char;
+            }
+            render();
+            document.getElementById('quickInput')?.focus();
+        };
+
+        window.clearAll = () => {
+            state.quickInput = '';
+            state.value = '';
+            state.pickupTime = '';
+            state.dropoffTime = '';
+            state.distance = '';
+            state.result = null;
+            render();
+        };
+
+        window.quickCalculate = quickCalculate;
+        window.calculate = calculate;
+
+        window.calculateDetailed = () => {
+            state.value = document.getElementById('value').value;
+            state.pickupTime = document.getElementById('pickupTime').value;
+            state.dropoffTime = document.getElementById('dropoffTime').value;
+            state.distance = document.getElementById('distance')?.value || '';
+            calculate();
+        };
+
+        window.clearHistory = () => {
+            state.history = [];
+            localStorage.removeItem('uberHistory');
+            render();
+        };
+
+        // Initialize
+        loadState();
+        render();
+
+        // Update quickInput on change
+        document.addEventListener('input', (e) => {
+            if (e.target.id === 'quickInput') {
+                state.quickInput = e.target.value;
+            }
+        });
+    </script>
+</body>
+</html>
